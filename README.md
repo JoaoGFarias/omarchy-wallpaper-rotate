@@ -9,6 +9,7 @@ A bar widget for the [Omarchy](https://omarchy.org/) shell that changes the wall
 - In order, or shuffled: a shuffle shows every image before repeating one
 - Leave images out by clicking them in the card; the choice is remembered for each theme
 - Pauses by itself while OBS, `gpu-screen-recorder` or `wf-recorder` is open, while a program takes in a shared screen or a camera, and on battery. Each has its own switch
+- Add your own reasons to pause with [small scripts](#your-own-pause-rules); each gets a switch too
 - Uses Omarchy's own background command, so transitions look the same as when you change it by hand
 
 It holds the current image while paused; it does not swap it for another. If that image should not be on a stream, skip to one that should.
@@ -57,18 +58,42 @@ omarchy-shell joao.wallpaper-rotate.card toggle
 
 The card saves to `~/.local/state/joao.wallpaper-rotate/settings.json`.
 
-One setting is only in that file. `devbenchStatus` is the path of a JSON file whose `state` is `running` while a long benchmark runs; rotation then pauses, and the card gets a switch for it. Leave it out if you have no such file. Restart the shell after editing the file by hand.
+## Your own pause rules
+
+Put a script in `~/.config/joao.wallpaper-rotate/pause.d/`. While it succeeds (exit code 0), rotation pauses. The card shows a switch named after the file: `long-job.sh` becomes "Pause: long job".
+
+For example, pause while a game runs:
+
+```bash
+mkdir -p ~/.config/joao.wallpaper-rotate/pause.d
+cat > ~/.config/joao.wallpaper-rotate/pause.d/gaming <<'EOF'
+#!/bin/bash
+pgrep -x gamescope
+EOF
+chmod 755 ~/.config/joao.wallpaper-rotate/pause.d/gaming
+```
+
+The last lines of some others:
+
+```bash
+[[ $(date +%u) -le 5 && $(date +%H) -ge 9 && $(date +%H) -lt 17 ]]   # working hours
+jq -e '.state == "running"' ~/my-job/status.json                     # a job that writes its state to a file
+[[ -e ~/.no-wallpaper-change ]]                                      # a file you create by hand
+```
+
+Scripts run every 30 seconds with your permissions, so only add ones you trust. Each has 2 seconds to answer; a slower one does not pause anything. Names use letters, digits, `.`, `_` and `-`, up to 40 characters. The first 20 executable files are used, and a file that belongs to someone else, or that others can write to, is ignored.
 
 ## Remove
 
 ```bash
 omarchy plugin remove joao.wallpaper-rotate
 rm -r ~/.local/state/joao.wallpaper-rotate   # also forget the settings
+rm -r ~/.config/joao.wallpaper-rotate        # and your own pause rules, if you added any
 ```
 
 ## Development
 
-All decisions live in `RotateModel.js`, typed with JSDoc and tested in Node; the QML only shows them. `bin/wallpaper-scan` prints what the desktop is doing as JSON and changes nothing but the settings folder it creates.
+All decisions live in `RotateModel.js`, typed with JSDoc and tested in Node; the QML only shows them. `bin/wallpaper-scan` prints what the desktop is doing as JSON. It creates the settings folder and runs your pause rules; it changes nothing else.
 
 ```bash
 npm test               # typecheck + unit tests

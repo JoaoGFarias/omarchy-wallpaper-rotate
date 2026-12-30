@@ -3,7 +3,7 @@
   "status.on": { "one": "Next image in %1 minute", "other": "Next image in %1 minutes" },
   "status.manual": "Paused",
   "status.capture": "Paused while you stream, record or use the camera",
-  "status.devbench": "Paused during a devbench run",
+  "status.check": "Paused: %1",
   "status.battery": "Paused on battery",
   "status.few": "Choose at least two images to rotate",
   "status.wait": "Starting",
@@ -16,7 +16,7 @@
   "every.hours": "%1 h",
   "shuffle": "Shuffle",
   "pause.capture": "Pause while streaming or recording",
-  "pause.devbench": "Pause during devbench runs",
+  "pause.check": "Pause: %1",
   "pause.battery": "Pause on battery",
   "images": "Images: %1 of %2. Click one to leave it out."
 }

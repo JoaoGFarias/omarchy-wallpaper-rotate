@@ -15,6 +15,7 @@ BarWidget {
   property var view: Model.parseView(viewFile.text)
   readonly property string statusText: view.reason === ""
     ? strings.tn("status.on", view.left).arg(Commons.I18n.formatNumber(view.left))
+    : view.reason === "check" ? strings.t("status.check").arg(view.detail)
     : strings.t("status." + view.reason)
 
   function close() { popupOpen = false }
@@ -57,6 +58,8 @@ BarWidget {
     id: line
     required property string name
     required property string label
+    property bool on: root.view[name] === true
+    property string method: "flip"
     width: parent.width
     height: knob.height
     Text {
@@ -74,8 +77,8 @@ BarWidget {
       id: knob
       anchors.right: parent.right
       foreground: Commons.Color.popups.text
-      checked: root.view[line.name] === true
-      onToggled: root.service("flip", [line.name])
+      checked: line.on
+      onToggled: root.service(line.method, [line.name])
     }
   }
 
@@ -136,7 +139,16 @@ BarWidget {
       Switch { name: "shuffle"; label: strings.t("shuffle") }
       Switch { name: "pauseCapture"; label: strings.t("pause.capture") }
       Switch { name: "pauseBattery"; label: strings.t("pause.battery") }
-      Switch { name: "pauseDevbench"; label: strings.t("pause.devbench"); visible: root.view.devbench === true }
+      Repeater {
+        model: root.view.checks
+        Switch {
+          required property var modelData
+          name: modelData.name
+          label: strings.t("pause.check").arg(modelData.label)
+          on: modelData.on
+          method: "toggleCheck"
+        }
+      }
 
       Caption {
         text: strings.t("images").arg(Commons.I18n.formatNumber(Model.countOn(root.view))).arg(Commons.I18n.formatNumber(root.view.images.length))

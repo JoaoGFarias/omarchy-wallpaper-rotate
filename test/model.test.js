@@ -4,11 +4,11 @@ const M = require("../testlib/load-model")
 
 const plain = (x) => JSON.parse(JSON.stringify(x))
 const same = (a, b) => assert.deepStrictEqual(plain(a), b)
-const DEFAULTS = { paused: false, shuffle: false, pauseCapture: true, pauseDevbench: true, pauseBattery: true,
-  minutes: 30, excluded: [], devbenchStatus: "" }
+const DEFAULTS = { paused: false, shuffle: false, pauseCapture: true, pauseBattery: true,
+  minutes: 30, excluded: [], ignored: [] }
 const set = (o) => ({ ...DEFAULTS, ...o })
 const T = "/s/theme/"
-const scan = (o) => ({ theme: "t", current: T + "a.png", battery: false, capture: false, devbench: "",
+const scan = (o) => ({ theme: "t", current: T + "a.png", battery: false, capture: false, checks: [],
   images: ["a", "b", "c"].map((n) => ({ path: T + n + ".png", mine: false })), ...o })
 const MIN = 60000
 
@@ -16,27 +16,34 @@ test("parseSettings: defaults for missing, broken and non-object input", () => {
   for (const t of ["", "{", "null", "3", "{}", "[]"]) same(M.parseSettings(t), DEFAULTS)
 })
 test("parseSettings: keeps valid values and rejects wrong types", () => {
-  const s = { paused: true, shuffle: true, pauseCapture: false, pauseDevbench: false, pauseBattery: false,
-    minutes: 5, excluded: ["x"], devbenchStatus: "/p" }
+  const s = { paused: true, shuffle: true, pauseCapture: false, pauseBattery: false,
+    minutes: 5, excluded: ["x"], ignored: ["y"] }
   same(M.parseSettings(JSON.stringify(s)), s)
-  same(M.parseSettings(JSON.stringify({ paused: 1, shuffle: "yes", pauseCapture: 0, pauseDevbench: null, pauseBattery: "",
-    minutes: 7, excluded: [1, "k", null], devbenchStatus: 4 })), set({ excluded: ["k"] }))
+  same(M.parseSettings(JSON.stringify({ paused: 1, shuffle: "yes", pauseCapture: 0, pauseBattery: "",
+    minutes: 7, excluded: [1, "k", null], ignored: [2, "c"] })), set({ excluded: ["k"], ignored: ["c"] }))
   same(M.parseSettings('{"excluded":"abc","minutes":"5"}'), DEFAULTS)
   for (const m of [5, 15, 30, 60, 180]) assert.strictEqual(M.parseSettings(`{"minutes":${m}}`).minutes, m)
   const many = Array.from({ length: 1001 }, (_, i) => "k" + i)
   same(M.parseSettings(JSON.stringify({ excluded: many })).excluded, many.slice(0, 1000))
+  same(M.parseSettings(JSON.stringify({ ignored: many })).ignored, many.slice(0, 1000))
 })
 test("parseScan", () => {
-  for (const t of ["", "null", "{}", '{"images":{}}']) assert.strictEqual(M.parseScan(t), null)
-  same(M.parseScan(JSON.stringify({ theme: "t", current: "/c", battery: true, capture: true, devbench: "running",
+  for (const t of ["", "null", "{}", '{"images":{},"checks":[]}', '{"images":[],"checks":{}}', '{"images":[]}']) assert.strictEqual(M.parseScan(t), null)
+  same(M.parseScan(JSON.stringify({ theme: "t", current: "/c", battery: true, capture: true,
+    checks: [{ name: "a-1.sh", active: true }, null, { name: "../x" }, { name: "" }, { name: "b", active: 1 }, { name: "a b" }],
     images: [{ path: "/a", mine: true }, { path: "rel/a" }, null, 3, { path: "/b", mine: 1 }] })),
-  { theme: "t", current: "/c", battery: true, capture: true, devbench: "running",
+  { theme: "t", current: "/c", battery: true, capture: true,
+    checks: [{ name: "a-1.sh", active: true }, { name: "b", active: false }],
     images: [{ path: "/a", mine: true }, { path: "/b", mine: false }] })
-  const loose = M.parseScan('{"images":[],"battery":1,"capture":"x"}')
+  const loose = M.parseScan('{"images":[],"checks":[],"battery":1,"capture":"x"}')
   assert.strictEqual(loose.battery, false)
   assert.strictEqual(loose.capture, false)
   const many = Array.from({ length: 201 }, (_, i) => ({ path: "/" + i, mine: false }))
-  same(M.parseScan(JSON.stringify({ images: many })).images, many.slice(0, 200))
+  same(M.parseScan(JSON.stringify({ images: many, checks: [] })).images, many.slice(0, 200))
+  const checks = (n) => Array.from({ length: n }, (_, i) => ({ name: "c" + i, active: false }))
+  same(M.parseScan(JSON.stringify({ images: [], checks: checks(21) })).checks, checks(20))
+  const lengths = ["n".repeat(40), "m".repeat(41)].map((name) => ({ name, active: false }))
+  same(M.parseScan(JSON.stringify({ images: [], checks: lengths })).checks, lengths.slice(0, 1))
 })
 test("names, keys and urls", () => {
   assert.strictEqual(M.imageKey("t", { path: "/x/y.png", mine: true }), "t/mine/y.png")
@@ -50,19 +57,26 @@ test("isVideo", () => {
   for (const p of ["/a.png", "/a.mp4.png", "/amp4"]) assert.strictEqual(M.isVideo(p), false)
 })
 test("pauseReason: each reason, its switch, and their order", () => {
-  const all = scan({ capture: true, devbench: "running", battery: true })
+  const all = scan({ capture: true, battery: true, checks: [{ name: "job", active: true }] })
   assert.strictEqual(M.pauseReason(all, set({ paused: true })), "manual")
   assert.strictEqual(M.pauseReason(all, set({})), "capture")
-  assert.strictEqual(M.pauseReason(all, set({ pauseCapture: false })), "devbench")
-  assert.strictEqual(M.pauseReason(all, set({ pauseCapture: false, pauseDevbench: false })), "battery")
-  assert.strictEqual(M.pauseReason(all, set({ pauseCapture: false, pauseDevbench: false, pauseBattery: false })), "")
+  assert.strictEqual(M.pauseReason(all, set({ pauseCapture: false })), "battery")
+  assert.strictEqual(M.pauseReason(all, set({ pauseCapture: false, pauseBattery: false })), "check")
+  assert.strictEqual(M.pauseReason(all, set({ pauseCapture: false, pauseBattery: false, ignored: ["job"] })), "")
+  assert.strictEqual(M.pauseReason(scan({ checks: [{ name: "job", active: false }] }), set({})), "")
   assert.strictEqual(M.pauseReason(scan({}), set({})), "")
 })
-test("pauseReason: devbench states", () => {
-  for (const s of ["running", "waiting_for_window", "paused_safety_auto"])
-    assert.strictEqual(M.pauseReason(scan({ devbench: s }), set({})), "devbench")
-  for (const s of ["finished", "ended", "paused_owner", "not running", "running late"])
-    assert.strictEqual(M.pauseReason(scan({ devbench: s }), set({})), "")
+test("checkLabel", () => {
+  for (const [name, text] of [["my-long_job.sh", "my long job"], ["a-b-c", "a b c"], ["v1.2-x.py", "v1.2 x"], ["plain", "plain"], ["a.sh-x", "a.sh x"]])
+    assert.strictEqual(M.checkLabel(name), text)
+})
+test("step: shows every check, and names the ones that pause", () => {
+  const checks = [["one.sh", true], ["two", false], ["three-x", true], ["off", true]].map(([name, active]) => ({ name, active }))
+  const v = plain(M.step(scan({ checks }), set({ ignored: ["off"] }), { nextAt: 0, current: "", seen: [] }, 0, 0, false).view)
+  assert.strictEqual(v.reason, "check")
+  assert.strictEqual(v.detail, "one, three x")
+  same(v.checks, [{ name: "one.sh", label: "one", on: true }, { name: "two", label: "two", on: true },
+    { name: "three-x", label: "three x", on: true }, { name: "off", label: "off", on: false }])
 })
 test("pauseReason: needs two images", () => {
   assert.strictEqual(M.pauseReason(scan({}), set({ excluded: ["t/theme/a.png"] })), "")
@@ -86,14 +100,13 @@ test("pick: shuffle shows every image before repeating", () => {
   assert.strictEqual(M.pick(scan({ images: [] }), s, [], 0.5).path, "")
 })
 test("step: first look waits a full interval", () => {
-  const r = plain(M.step(scan({}), set({ devbenchStatus: "/p", excluded: ["t/theme/b.png"] }), { nextAt: 0, current: "", seen: ["q"] }, 1000, 0, false))
+  const r = plain(M.step(scan({}), set({ excluded: ["t/theme/b.png"] }), { nextAt: 0, current: "", seen: ["q"] }, 1000, 0, false))
   same(r, { set: "", memo: { nextAt: 1000 + 30 * MIN, current: T + "a.png", seen: ["q"] },
-    view: { reason: "", left: 30, minutes: 30, paused: false, shuffle: false, pauseCapture: true, pauseDevbench: true, pauseBattery: true, devbench: true,
+    view: { reason: "", left: 30, minutes: 30, paused: false, shuffle: false, pauseCapture: true, pauseBattery: true, detail: "", checks: [],
       images: [
         { key: "t/theme/a.png", name: "a.png", url: "file:///s/theme/a.png", video: false, on: true, current: true },
         { key: "t/theme/b.png", name: "b.png", url: "file:///s/theme/b.png", video: false, on: false, current: false },
         { key: "t/theme/c.png", name: "c.png", url: "file:///s/theme/c.png", video: false, on: true, current: false }] } })
-  assert.strictEqual(M.step(scan({}), set({}), { nextAt: 0, current: "", seen: [] }, 0, 0, false).view.devbench, false)
 })
 test("step: after a pause a full wait starts, even with the same image", () => {
   const r = M.step(scan({}), set({}), { nextAt: 0, current: T + "a.png", seen: [] }, 5000, 0, false)
@@ -134,9 +147,9 @@ test("step: skip with nothing else to show keeps the image", () => {
   assert.strictEqual(r.memo.current, T + "a.png")
 })
 test("view helpers", () => {
-  const wait = { reason: "wait", left: 0, minutes: 0, images: [] }
-  for (const t of ["", "null", '{"images":1}']) same(M.parseView(t), wait)
-  same(M.parseView('{"images":[],"left":2}'), { images: [], left: 2 })
+  const wait = { reason: "wait", detail: "", left: 0, minutes: 0, images: [], checks: [] }
+  for (const t of ["", "null", '{"images":1,"checks":[]}', '{"images":[],"checks":1}']) same(M.parseView(t), wait)
+  same(M.parseView('{"images":[],"checks":[],"left":2}'), { images: [], checks: [], left: 2 })
   assert.strictEqual(M.countOn({ images: [{ on: true }, { on: false }, { on: true }] }), 2)
   assert.strictEqual(M.icon(""), "󰸉")
   assert.strictEqual(M.icon("battery"), "󰏤")
@@ -150,10 +163,12 @@ test("changing settings", () => {
   same(M.withMinutes(s, "61"), s)
   same(M.toggleImage(s, "c"), { ...s, excluded: ["c", "a", "b"] })
   same(M.toggleImage(s, "a"), { ...s, excluded: ["b"] })
+  same(M.toggleCheck(s, "c"), { ...s, ignored: ["c"] })
+  same(M.toggleCheck({ ...s, ignored: ["c", "d"] }, "c"), { ...s, ignored: ["d"] })
   const full = Array.from({ length: 1000 }, (_, i) => "k" + i)
   same(M.toggleImage(set({ excluded: full }), "new").excluded, ["new", ...full.slice(0, 999)])
 })
 test("every reason has its text", () => {
   const en = JSON.parse(require("node:fs").readFileSync(require("node:path").join(__dirname, "../i18n/en.json"), "utf8"))
-  for (const r of ["manual", "capture", "devbench", "battery", "few", "wait"]) assert.ok(en["status." + r], r)
+  for (const r of ["manual", "capture", "check", "battery", "few", "wait"]) assert.ok(en["status." + r], r)
 })

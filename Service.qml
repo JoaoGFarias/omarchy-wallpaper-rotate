@@ -50,12 +50,13 @@ Item {
     function flip(name: string): void { root.change(Model.flip(root.settings, name)) }
     function every(minutes: string): void { root.change(Model.withMinutes(root.settings, minutes)) }
     function toggleImage(key: string): void { root.change(Model.toggleImage(root.settings, key)) }
+    function toggleCheck(name: string): void { root.change(Model.toggleCheck(root.settings, name)) }
     function status(): string { return view.text() }
   }
 
   Process {
     id: scan
-    command: [root.script, root.settings.devbenchStatus]
+    command: [root.script]
     stdout: StdioCollector { onStreamFinished: root.apply(text) }
     onExited: if (root.again) { root.again = false; rerun.restart() }
   }

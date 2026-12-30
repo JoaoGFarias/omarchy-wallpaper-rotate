@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Prints one JSON object with everything the plugin decides on. Changes nothing
-# except creating the folder that holds the plugin's settings.
+# Prints one JSON object with everything the plugin decides on. It creates the
+# folder that holds the plugin's settings, and runs the user's own checks.
 #
-# Usage: wallpaper-scan [devbench-status.json]
+# Usage: wallpaper-scan
 set -uo pipefail
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}
@@ -42,9 +42,25 @@ elif pw-dump 2>/dev/null | jq -e 'any(.[]; .info.props["media.class"]? == "Strea
   capture=true
 fi
 
-devbench=
-[[ -n ${1:-} ]] && devbench=$(jq -r '.state // ""' "$1" 2>/dev/null)
+# The user's own checks: scripts that succeed (exit 0) while rotation should
+# pause. They run side by side, for at most 2 seconds. Only programs that belong
+# to the user and that nobody else can change are run.
+names=() pids=()
+for check in "${XDG_CONFIG_HOME:-$HOME/.config}"/joao.wallpaper-rotate/pause.d/*; do
+  [[ -f $check && -x $check && -O $check ]] || continue
+  [[ -z $(find -L "$check" -maxdepth 0 -perm /022) ]] || continue
+  (( ${#names[@]} < 20 )) || break
+  timeout -k 1 2 "$check" </dev/null >/dev/null 2>&1 &
+  names+=("${check##*/}") pids+=("$!")
+done
+checks=
+for i in "${!names[@]}"; do
+  active=false
+  wait "${pids[$i]}" && active=true
+  checks+=$(jq -nc --arg name "${names[$i]}" --argjson active "$active" '{name: $name, active: $active}')
+done
+checks=$(jq -sc . <<<"$checks")
 
 jq -nc --arg theme "$theme" --arg current "$current" --argjson mine "${mine:-[]}" --argjson shipped "${shipped:-[]}" \
-  --argjson battery "$battery" --argjson capture "$capture" --arg devbench "$devbench" \
-  '{theme: $theme, current: $current, images: ($mine + $shipped), battery: $battery, capture: $capture, devbench: $devbench}'
+  --argjson battery "$battery" --argjson capture "$capture" --argjson checks "$checks" \
+  '{theme: $theme, current: $current, images: ($mine + $shipped), battery: $battery, capture: $capture, checks: $checks}'
