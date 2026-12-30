@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Prints one JSON object with everything the plugin decides on. Changes nothing
+# except creating the folder that holds the plugin's settings.
+#
+# Usage: wallpaper-scan [devbench-status.json]
+set -uo pipefail
+
+state=${XDG_STATE_HOME:-$HOME/.local/state}
+mkdir -p "$state/joao.wallpaper-rotate"
+omarchy=$HOME/.local/state/omarchy/current
+power=${POWER_SUPPLY_DIR:-/sys/class/power_supply}
+theme=$(cat "$omarchy/theme.name" 2>/dev/null)
+current=$(readlink -f "$omarchy/background" 2>/dev/null)
+
+# The same folders and file types as `omarchy theme bg next`, but with links
+# resolved, because the current background is recorded that way.
+list() {
+  find -L "$1" -maxdepth 1 -type f \
+    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.gif' -o -iname '*.bmp' -o -iname '*.webp' \
+       -o -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.mov' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.avi' \) \
+    -print0 2>/dev/null | sort -z | xargs -0r realpath -z -- |
+    jq -Rsc --argjson mine "$2" 'split("\u0000") | map(select(. != "") | {path: ., mine: $mine})'
+}
+mine='[]'
+[[ -n $theme ]] && mine=$(list "$HOME/.config/omarchy/backgrounds/$theme/" true)
+shipped=$(list "$omarchy/theme/backgrounds/" false)
+
+# On battery: there is a mains supply and none is plugged in.
+battery=false
+for supply in "$power"/*; do
+  [[ $(cat "$supply/type" 2>/dev/null) == Mains ]] || continue
+  if [[ $(cat "$supply/online" 2>/dev/null) == 1 ]]; then battery=false; break; fi
+  battery=true
+done
+
+# A recorder or OBS is open, or a program is taking in video: a shared screen
+# or a camera. Linux cuts process names to 15 characters.
+capture=false
+if pgrep -x 'obs|gpu-screen-reco|wf-recorder' >/dev/null; then
+  capture=true
+elif pw-dump 2>/dev/null | jq -e 'any(.[]; .info.props["media.class"]? == "Stream/Input/Video")' >/dev/null; then
+  capture=true
+fi
+
+devbench=
+[[ -n ${1:-} ]] && devbench=$(jq -r '.state // ""' "$1" 2>/dev/null)
+
+jq -nc --arg theme "$theme" --arg current "$current" --argjson mine "${mine:-[]}" --argjson shipped "${shipped:-[]}" \
+  --argjson battery "$battery" --argjson capture "$capture" --arg devbench "$devbench" \
+  '{theme: $theme, current: $current, images: ($mine + $shipped), battery: $battery, capture: $capture, devbench: $devbench}'
