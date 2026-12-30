@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "joao.wallpaper-rotate",
   "name": "Wallpaper Rotate",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "JoaoGFarias",
   "description": "Changes the wallpaper on a timer, within the current theme. Pause or skip from the bar, leave images out, and let it pause itself while you stream, record or run on battery.",
   "kinds": ["service", "bar-widget"],

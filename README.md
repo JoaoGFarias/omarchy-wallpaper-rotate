@@ -22,7 +22,7 @@ It holds the current image while paused; it does not swap it for another. If tha
 | Right-click | pause or resume |
 | Middle-click | next image (works while paused too) |
 
-After a pause, a new interval, or a wallpaper you change yourself, a full wait starts.
+A pause holds the countdown, and it goes on from there afterwards. A new interval, or a wallpaper you change yourself, starts a full wait.
 
 ## Requirements
 

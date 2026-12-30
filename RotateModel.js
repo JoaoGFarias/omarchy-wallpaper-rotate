@@ -6,7 +6,7 @@
 /** @typedef {{name: string, active: boolean}} Check a script of the user that asks for a pause */
 /** @typedef {{theme: string, current: string, images: Picture[], battery: boolean, capture: boolean, checks: Check[]}} Scan */
 /** @typedef {{paused: boolean, shuffle: boolean, pauseCapture: boolean, pauseBattery: boolean, minutes: number, excluded: string[], ignored: string[]}} Settings */
-/** @typedef {{nextAt: number, current: string, seen: string[]}} Memo */
+/** @typedef {{nextAt: number, held: number, current: string, seen: string[]}} Memo held is the wait that was left when a pause began, 0 when not paused */
 
 var MINUTES = [5, 15, 30, 60, 180]
 var MAX_IMAGES = 200
@@ -134,9 +134,10 @@ function pick(scan, settings, seen, random) {
 function step(scan, settings, memo, now, random, skip) {
   var reason = pauseReason(scan, settings)
   var every = settings.minutes * 60000
-  // A pause, a new interval or a wallpaper changed by hand starts a full wait.
+  // A new interval or a wallpaper changed by hand starts a full wait. A pause
+  // holds the wait that was left.
   var restart = memo.nextAt === 0 || memo.current !== scan.current
-  var nextAt = restart ? now + every : memo.nextAt
+  var nextAt = restart ? now + every : memo.held > 0 ? now + memo.held : memo.nextAt
   var set = ""
   var seen = memo.seen
   if (skip || (reason === "" && now >= nextAt)) {
@@ -148,7 +149,7 @@ function step(scan, settings, memo, now, random, skip) {
   var current = set || scan.current
   return {
     set: set,
-    memo: { nextAt: reason === "" ? nextAt : 0, current: current, seen: seen },
+    memo: { nextAt: nextAt, held: reason === "" ? 0 : Math.max(1, nextAt - now), current: current, seen: seen },
     view: {
       reason: reason,
       left: Math.ceil((nextAt - now) / 60000),

@@ -15,7 +15,7 @@ Item {
   readonly property string stateHome: Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")
 
   property var settings: Model.parseSettings(settingsFile.text())
-  property var memo: ({ nextAt: 0, current: "", seen: [] })
+  property var memo: ({ nextAt: 0, held: 0, current: "", seen: [] })
   property bool skipping: false
   property bool again: false
 

@@ -72,7 +72,7 @@ test("checkLabel", () => {
 })
 test("step: shows every check, and names the ones that pause", () => {
   const checks = [["one.sh", true], ["two", false], ["three-x", true], ["off", true]].map(([name, active]) => ({ name, active }))
-  const v = plain(M.step(scan({ checks }), set({ ignored: ["off"] }), { nextAt: 0, current: "", seen: [] }, 0, 0, false).view)
+  const v = plain(M.step(scan({ checks }), set({ ignored: ["off"] }), { nextAt: 0, held: 0, current: "", seen: [] }, 0, 0, false).view)
   assert.strictEqual(v.reason, "check")
   assert.strictEqual(v.detail, "one, three x")
   same(v.checks, [{ name: "one.sh", label: "one", on: true }, { name: "two", label: "two", on: true },
@@ -100,49 +100,62 @@ test("pick: shuffle shows every image before repeating", () => {
   assert.strictEqual(M.pick(scan({ images: [] }), s, [], 0.5).path, "")
 })
 test("step: first look waits a full interval", () => {
-  const r = plain(M.step(scan({}), set({ excluded: ["t/theme/b.png"] }), { nextAt: 0, current: "", seen: ["q"] }, 1000, 0, false))
-  same(r, { set: "", memo: { nextAt: 1000 + 30 * MIN, current: T + "a.png", seen: ["q"] },
+  const r = plain(M.step(scan({}), set({ excluded: ["t/theme/b.png"] }), { nextAt: 0, held: 0, current: "", seen: ["q"] }, 1000, 0, false))
+  same(r, { set: "", memo: { nextAt: 1000 + 30 * MIN, held: 0, current: T + "a.png", seen: ["q"] },
     view: { reason: "", left: 30, minutes: 30, paused: false, shuffle: false, pauseCapture: true, pauseBattery: true, detail: "", checks: [],
       images: [
         { key: "t/theme/a.png", name: "a.png", url: "file:///s/theme/a.png", video: false, on: true, current: true },
         { key: "t/theme/b.png", name: "b.png", url: "file:///s/theme/b.png", video: false, on: false, current: false },
         { key: "t/theme/c.png", name: "c.png", url: "file:///s/theme/c.png", video: false, on: true, current: false }] } })
 })
-test("step: after a pause a full wait starts, even with the same image", () => {
-  const r = M.step(scan({}), set({}), { nextAt: 0, current: T + "a.png", seen: [] }, 5000, 0, false)
-  assert.strictEqual(r.set, "")
-  assert.strictEqual(r.memo.nextAt, 5000 + 30 * MIN)
+test("step: a pause holds the countdown, however long it lasts", () => {
+  const on = set({}), off = set({ paused: true })
+  const start = { nextAt: 12 * MIN, held: 0, current: T + "a.png", seen: [] }
+  const first = M.step(scan({}), off, start, 2 * MIN, 0, false)
+  assert.strictEqual(first.view.left, 10)
+  same(first.memo, { nextAt: 12 * MIN, held: 10 * MIN, current: T + "a.png", seen: [] })
+  const later = M.step(scan({}), off, first.memo, 500 * MIN, 0, false)
+  assert.strictEqual(later.view.left, 10)
+  assert.strictEqual(later.set, "")
+  const back = M.step(scan({}), on, later.memo, 501 * MIN, 0, false)
+  same(back.memo, { nextAt: 511 * MIN, held: 0, current: T + "a.png", seen: [] })
+  assert.strictEqual(M.step(scan({}), on, back.memo, 511 * MIN, 0, false).set, T + "b.png")
+})
+test("step: a new wallpaper or interval during a pause starts a full wait", () => {
+  const held = { nextAt: 5 * MIN, held: MIN, current: T + "a.png", seen: [] }
+  assert.strictEqual(M.step(scan({ current: T + "c.png" }), set({ paused: true }), held, 9 * MIN, 0, false).memo.held, 30 * MIN)
+  assert.strictEqual(M.step(scan({}), set({ paused: true }), { ...held, nextAt: 0 }, 9 * MIN, 0, false).memo.held, 30 * MIN)
 })
 test("step: changes exactly when it is due", () => {
-  const memo = { nextAt: 90000, current: T + "a.png", seen: [] }
+  const memo = { nextAt: 90000, held: 0, current: T + "a.png", seen: [] }
   const early = M.step(scan({}), set({}), memo, 89999, 0, false)
   assert.strictEqual(early.set, "")
   assert.strictEqual(early.memo.nextAt, 90000)
   assert.strictEqual(early.view.left, 1)
   const due = plain(M.step(scan({}), set({ minutes: 5 }), memo, 90000, 0, false))
   assert.strictEqual(due.set, T + "b.png")
-  same(due.memo, { nextAt: 90000 + 5 * MIN, current: T + "b.png", seen: [] })
+  same(due.memo, { nextAt: 90000 + 5 * MIN, held: 0, current: T + "b.png", seen: [] })
   assert.strictEqual(due.view.left, 5)
   same(due.view.images.map((i) => i.current), [false, true, false])
 })
 test("step: a wallpaper changed by hand restarts the wait", () => {
-  const r = M.step(scan({}), set({}), { nextAt: 10, current: T + "c.png", seen: [] }, 20, 0, false)
+  const r = M.step(scan({}), set({}), { nextAt: 10, held: 0, current: T + "c.png", seen: [] }, 20, 0, false)
   assert.strictEqual(r.set, "")
   assert.strictEqual(r.memo.nextAt, 20 + 30 * MIN)
 })
 test("step: paused never changes by itself, but skip still works", () => {
-  const memo = { nextAt: 10, current: T + "a.png", seen: [] }
+  const memo = { nextAt: 10, held: 0, current: T + "a.png", seen: [] }
   const held = plain(M.step(scan({}), set({ paused: true }), memo, 20, 0, false))
   assert.strictEqual(held.set, "")
   assert.strictEqual(held.view.reason, "manual")
-  same(held.memo, { nextAt: 0, current: T + "a.png", seen: [] })
+  same(held.memo, { nextAt: 10, held: 1, current: T + "a.png", seen: [] })
   const skipped = plain(M.step(scan({}), set({ paused: true, shuffle: true }), memo, 5, 0, true))
   assert.strictEqual(skipped.set, T + "b.png")
-  same(skipped.memo, { nextAt: 0, current: T + "b.png", seen: [T + "a.png"] })
+  same(skipped.memo, { nextAt: 5 + 30 * MIN, held: 30 * MIN, current: T + "b.png", seen: [T + "a.png"] })
   assert.strictEqual(M.step(scan({}), set({}), memo, 5, 0, true).memo.nextAt, 5 + 30 * MIN)
 })
 test("step: skip with nothing else to show keeps the image", () => {
-  const r = M.step(scan({ images: [] }), set({}), { nextAt: 0, current: "", seen: [] }, 0, 0, true)
+  const r = M.step(scan({ images: [] }), set({}), { nextAt: 0, held: 0, current: "", seen: [] }, 0, 0, true)
   assert.strictEqual(r.set, "")
   assert.strictEqual(r.memo.current, T + "a.png")
 })
