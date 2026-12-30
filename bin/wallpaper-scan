@@ -2,28 +2,31 @@
 # Prints one JSON object with everything the plugin decides on. It creates the
 # folder that holds the plugin's settings, and runs the user's own checks.
 #
+# Every input is capped, and so is the output, because the shell reads it whole.
+# The service also stops the whole scan after 10 seconds.
+#
 # Usage: wallpaper-scan
 set -uo pipefail
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}
 mkdir -p "$state/joao.wallpaper-rotate"
 omarchy=$HOME/.local/state/omarchy/current
+max_images=200 max_checks=20 max_output=$((512 * 1024))
 power=${POWER_SUPPLY_DIR:-/sys/class/power_supply}
-theme=$(cat "$omarchy/theme.name" 2>/dev/null)
+theme=$(head -c 200 "$omarchy/theme.name" 2>/dev/null)
 current=$(readlink -f "$omarchy/background" 2>/dev/null)
 
 # The same folders and file types as `omarchy theme bg next`, but with links
-# resolved, because the current background is recorded that way.
+# resolved, because the current background is recorded that way. Looks at no more
+# than 2000 files, and skips very long names and names with control characters.
 list() {
   find -L "$1" -maxdepth 1 -type f \
     \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.gif' -o -iname '*.bmp' -o -iname '*.webp' \
        -o -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.mov' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.avi' \) \
-    -print0 2>/dev/null | sort -z | xargs -0r realpath -z -- |
-    jq -Rsc --argjson mine "$2" 'split("\u0000") | map(select(. != "") | {path: ., mine: $mine})'
+    -print0 2>/dev/null | head -z -n 2000 | sort -z | head -z -n "$max_images" | xargs -0r realpath -z -- |
+    jq -Rsc --argjson mine "$2" 'split("\u0000")
+      | map(select(. != "" and utf8bytelength <= 1024 and (test("[[:cntrl:]]") | not)) | {path: ., mine: $mine})'
 }
-mine='[]'
-[[ -n $theme ]] && mine=$(list "$HOME/.config/omarchy/backgrounds/$theme/" true)
-shipped=$(list "$omarchy/theme/backgrounds/" false)
 
 # On battery: there is a mains supply and none is plugged in.
 battery=false
@@ -38,7 +41,7 @@ done
 capture=false
 if pgrep -x 'obs|gpu-screen-reco|wf-recorder' >/dev/null; then
   capture=true
-elif pw-dump 2>/dev/null | jq -e 'any(.[]; .info.props["media.class"]? == "Stream/Input/Video")' >/dev/null; then
+elif timeout -k 1 3 pw-dump 2>/dev/null | head -c $((16 * 1024 * 1024)) | jq -e 'any(.[]; .info.props["media.class"]? == "Stream/Input/Video")' >/dev/null; then
   capture=true
 fi
 
@@ -46,13 +49,11 @@ fi
 # pause. They run side by side, for at most 2 seconds. Only programs that belong
 # to the user and that nobody else can change are run.
 names=() pids=()
-for check in "${XDG_CONFIG_HOME:-$HOME/.config}"/joao.wallpaper-rotate/pause.d/*; do
-  [[ -f $check && -x $check && -O $check ]] || continue
-  [[ -z $(find -L "$check" -maxdepth 0 -perm /022) ]] || continue
-  (( ${#names[@]} < 20 )) || break
+while IFS= read -r -d '' check; do
   timeout -k 1 2 "$check" </dev/null >/dev/null 2>&1 &
   names+=("${check##*/}") pids+=("$!")
-done
+done < <(find -L "${XDG_CONFIG_HOME:-$HOME/.config}/joao.wallpaper-rotate/pause.d" -maxdepth 1 -type f \
+  -uid "$UID" -perm -u+x ! -perm /022 -print0 2>/dev/null | head -z -n 2000 | sort -z | head -z -n "$max_checks")
 checks=
 for i in "${!names[@]}"; do
   active=false
@@ -61,6 +62,12 @@ for i in "${!names[@]}"; do
 done
 checks=$(jq -sc . <<<"$checks")
 
-jq -nc --arg theme "$theme" --arg current "$current" --argjson mine "${mine:-[]}" --argjson shipped "${shipped:-[]}" \
+output=$({
+  [[ -n $theme ]] && list "$HOME/.config/omarchy/backgrounds/$theme/" true
+  list "$omarchy/theme/backgrounds/" false
+} | jq -sc --arg theme "$theme" --arg current "$current" --argjson max "$max_images" \
   --argjson battery "$battery" --argjson capture "$capture" --argjson checks "$checks" \
-  '{theme: $theme, current: $current, images: ($mine + $shipped), battery: $battery, capture: $capture, checks: $checks}'
+  '{theme: $theme, current: $current, images: (add // [])[:$max], battery: $battery, capture: $capture, checks: $checks}' |
+  head -c $((max_output + 1)))
+# Too much is as good as nothing: half an object cannot be read.
+(( $(LC_ALL=C; echo ${#output}) <= max_output )) && printf '%s\n' "$output"

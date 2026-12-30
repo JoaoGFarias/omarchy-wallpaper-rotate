@@ -41,6 +41,10 @@ omarchy bar put joao.wallpaper-rotate --section right
 omarchy plugin update joao.wallpaper-rotate
 ```
 
+## Limits
+
+The first 200 wallpapers of a theme rotate, in name order. Files with control characters in their name, or a path over 1024 bytes, are left out. Each look at the desktop is stopped after 10 seconds, and the next one starts fresh.
+
 ## Commands
 
 For keybindings or scripts:
@@ -81,7 +85,7 @@ jq -e '.state == "running"' ~/my-job/status.json                     # a job tha
 [[ -e ~/.no-wallpaper-change ]]                                      # a file you create by hand
 ```
 
-Scripts run every 30 seconds with your permissions, so only add ones you trust. Each has 2 seconds to answer; a slower one does not pause anything. Names use letters, digits, `.`, `_` and `-`, up to 40 characters. The first 20 executable files are used, and a file that belongs to someone else, or that others can write to, is ignored.
+Scripts run every 30 seconds with your permissions, so only add ones you trust. Each has 2 seconds to answer; a slower one does not pause anything. The first 20 are used. Names use letters, digits, `.`, `_` and `-`, up to 40 characters. A file that belongs to someone else, or that others can write to, is ignored.
 
 ## Remove
 

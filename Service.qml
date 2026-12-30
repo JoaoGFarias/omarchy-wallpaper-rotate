@@ -56,7 +56,8 @@ Item {
 
   Process {
     id: scan
-    command: [root.script]
+    // The scan caps its own output. A stalled one is stopped, so the next look can run.
+    command: ["timeout", "-k", "1", "10", root.script]
     stdout: StdioCollector { onStreamFinished: root.apply(text) }
     onExited: if (root.again) { root.again = false; rerun.restart() }
   }
